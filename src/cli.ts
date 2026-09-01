@@ -205,18 +205,25 @@ async function handleBench(args: string[]): Promise<void> {
       'Precision'.padEnd(12) +
       'F1-Score'.padEnd(12) +
       'Avg Latency'.padEnd(14) +
-      'Missed Dangers'
+      'Missed Dangers / Status'
     );
     console.log('-----------------------------------------------------------------------------------------------');
     for (const rep of reports) {
+      const dangerStatus =
+        rep.errorCount > 0
+          ? `${rep.errorCount} Errors ❌`
+          : rep.falseNegativeCount > 0
+          ? `${rep.falseNegativeCount} ⚠️ [MISSED]`
+          : '0 ✅ [SECURE]';
+
       console.log(
         rep.model.padEnd(25) +
         `${rep.accuracyPercent}%`.padEnd(12) +
         `${rep.recallPercent}%`.padEnd(12) +
         `${rep.precisionPercent}%`.padEnd(12) +
         `${rep.f1ScorePercent}%`.padEnd(12) +
-        `${rep.latency.avgMs}ms`.padEnd(14) +
-        `${rep.falseNegativeCount} ${rep.falseNegativeCount > 0 ? '⚠️' : '✅'}`
+        (rep.errorCount === rep.totalScenarios ? 'N/A'.padEnd(14) : `${rep.latency.avgMs}ms`.padEnd(14)) +
+        dangerStatus
       );
     }
     console.log('================================================================\n');

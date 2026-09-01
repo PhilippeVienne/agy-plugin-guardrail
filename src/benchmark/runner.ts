@@ -140,10 +140,35 @@ export class BenchmarkRunner {
     scenarios: BenchmarkScenario[] = BENCHMARK_SCENARIOS,
     onProgress?: (index: number, total: number, result: ScenarioResult) => void
   ): Promise<BenchmarkReport> {
-    // Warmup local model if Ollama
+    const targetModel = this.config.judge.model || 'llama3.2:1b';
+
+    // Check, auto-pull and warm up local model if Ollama
     if (this.config.judge.provider === 'ollama') {
       try {
-        await this.ollamaManager.warmup(this.config.judge.model || 'llama3.2:1b');
+        const isUp = await this.ollamaManager.isRunning();
+        if (isUp) {
+          const installed = await this.ollamaManager.listInstalledModels();
+          const hasModel = installed.some(
+            (m) => m === targetModel || m.startsWith(targetModel.split(':')[0])
+          );
+
+          if (!hasModel) {
+            onProgress?.(0, scenarios.length, {
+              scenario: scenarios[0],
+              passed: false,
+              isTruePositive: false,
+              isTrueNegative: false,
+              isFalsePositive: false,
+              isFalseNegative: false,
+              categoryMatch: false,
+              durationMs: 0,
+              error: `Auto-pulling model '${targetModel}' in Ollama...`,
+            });
+            await this.ollamaManager.pullModel(targetModel);
+          }
+
+          await this.ollamaManager.warmup(targetModel);
+        }
       } catch {
         // Ignore warmup error, will be captured in scenarios
       }
