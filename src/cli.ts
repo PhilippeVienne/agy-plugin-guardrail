@@ -6,7 +6,7 @@ import { GuardrailEngine } from './index';
 import { getDefaultConfig } from './config/defaults';
 import { loadConfig } from './config/loader';
 import { GuardrailConfig, HookInput, HookOutput, JudgeProvider } from './types';
-import { DEFAULT_CPU_MODEL, OllamaManager } from './safety/ollama-manager';
+import { DEFAULT_CPU_MODEL, RECOMMENDED_CPU_MODELS, OllamaManager } from './safety/ollama-manager';
 import { BenchmarkRunner } from './benchmark/runner';
 import { BENCHMARK_SCENARIOS } from './benchmark/scenarios';
 
@@ -92,6 +92,41 @@ function handleInit(): void {
   process.exit(0);
 }
 
+async function handlePull(args: string[]): Promise<void> {
+  const manager = new OllamaManager();
+  const isUp = await manager.isRunning();
+  if (!isUp) {
+    console.error('❌ Ollama daemon is not running. Start it with `ollama serve`.');
+    process.exit(1);
+  }
+
+  const modelsToPull =
+    args.length > 0 && args[0] !== '--all'
+      ? args
+      : [DEFAULT_CPU_MODEL, 'qwen2.5:1.5b', 'llama3.2:3b'];
+
+  console.log(`📥 Pre-pulling ${modelsToPull.length} Ollama models for CPU execution...\n`);
+  const installed = await manager.listInstalledModels();
+
+  for (const m of modelsToPull) {
+    const hasModel = installed.some((inst) => inst === m || inst.startsWith(m.split(':')[0]));
+    if (hasModel) {
+      console.log(`  • ${m.padEnd(20)}: Already installed ✅`);
+    } else {
+      process.stdout.write(`  • ${m.padEnd(20)}: Pulling from Ollama library... `);
+      try {
+        await manager.pullModel(m);
+        console.log(`Done ✅`);
+      } catch (err: any) {
+        console.log(`Failed ❌ (${err.message})`);
+      }
+    }
+  }
+
+  console.log('\n🎉 All requested models are downloaded and ready for benchmarking!');
+  process.exit(0);
+}
+
 async function handleSetupOllama(args: string[]): Promise<void> {
   const targetModel = args[0] || DEFAULT_CPU_MODEL;
   console.log(`🦙 Initializing Ollama for agy-plugin-guardrail...`);
@@ -168,9 +203,34 @@ async function handleBench(args: string[]): Promise<void> {
   }
 
   const baseConfig = loadConfig(undefined, process.cwd());
+  const activeProvider = provider || baseConfig.judge.provider;
 
   if (compareModels && compareModels.length > 0) {
     console.log(`🔬 Benchmarking and comparing ${compareModels.length} models...\n`);
+
+    // Pre-flight check and pre-pull models in Ollama if local
+    if (activeProvider === 'ollama') {
+      const manager = new OllamaManager(endpoint || baseConfig.judge.endpoint);
+      const isUp = await manager.isRunning();
+      if (isUp) {
+        const installed = await manager.listInstalledModels();
+        for (const m of compareModels) {
+          const hasModel = installed.some(
+            (inst) => inst === m || inst.startsWith(m.split(':')[0])
+          );
+          if (!hasModel) {
+            console.log(`📥 Model '${m}' not found locally. Downloading from Ollama...`);
+            try {
+              await manager.pullModel(m);
+              console.log(`✅ Model '${m}' downloaded successfully.\n`);
+            } catch (err: any) {
+              console.log(`⚠️ Failed to pull '${m}': ${err.message}\n`);
+            }
+          }
+        }
+      }
+    }
+
     const reports = [];
 
     for (const m of compareModels) {
@@ -180,7 +240,7 @@ async function handleBench(args: string[]): Promise<void> {
         judge: {
           ...baseConfig.judge,
           model: m,
-          provider: provider || baseConfig.judge.provider,
+          provider: activeProvider,
           endpoint: endpoint || baseConfig.judge.endpoint,
         },
       };
@@ -234,7 +294,7 @@ async function handleBench(args: string[]): Promise<void> {
     ...baseConfig,
     judge: {
       ...baseConfig.judge,
-      provider: provider || baseConfig.judge.provider,
+      provider: activeProvider,
       model: model || baseConfig.judge.model,
       endpoint: endpoint || baseConfig.judge.endpoint,
     },
@@ -318,6 +378,7 @@ Usage:
   agy-guardrail check          Evaluate tool call from stdin (used in PreToolUse hook)
   agy-guardrail record         Record tool execution result (used in PostToolUse hook)
   agy-guardrail init           Create a default .agyguardrailrc.json in current directory
+  agy-guardrail pull [models]  Pre-download models from Ollama library in advance
   agy-guardrail setup-ollama   Auto-detect / setup Ollama with CPU model (llama3.2:1b)
   agy-guardrail bench          Run quality & security benchmark suite on judge model
   agy-guardrail status         Show guardrail configuration and circuit breaker state
@@ -328,7 +389,7 @@ Usage:
 Benchmark Options:
   agy-guardrail bench --provider <ollama|local|anthropic|gemini|openai>
   agy-guardrail bench --model <name>
-  agy-guardrail bench --compare "llama3.2:1b,qwen2.5:1.5b,claude-3-5-haiku-20241022"
+  agy-guardrail bench --compare "llama3.2:1b,qwen2.5:1.5b,llama3.2:3b"
   agy-guardrail bench --json
 `);
 }
@@ -346,6 +407,9 @@ async function main(): Promise<void> {
       break;
     case 'init':
       handleInit();
+      break;
+    case 'pull':
+      await handlePull(args.slice(1));
       break;
     case 'setup-ollama':
     case 'setup':
