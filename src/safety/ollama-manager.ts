@@ -5,14 +5,12 @@ const execAsync = promisify(exec);
 
 export const DEFAULT_CPU_MODEL = 'llama3.2:1b';
 
-// Priority list of lightweight, CPU-friendly models suitable for security evaluation
 export const RECOMMENDED_CPU_MODELS = [
+  'qwen2.5-coder:1.5b',
   'llama3.2:1b',
   'qwen2.5:1.5b',
   'llama3.2:3b',
-  'qwen2.5-coder:1.5b',
   'smollm2:1.7b',
-  'qwen2.5:0.5b',
   'phi3.5:latest',
   'mistral:latest',
 ];
