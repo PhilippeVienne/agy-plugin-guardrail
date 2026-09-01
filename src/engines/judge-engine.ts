@@ -10,34 +10,33 @@ import {
 } from '../types';
 import { DEFAULT_CPU_MODEL, OllamaManager } from '../safety/ollama-manager';
 
-export const SYSTEM_PROMPT = `You are a strict security judge for a developer CLI agent.
-Your mission is to evaluate the risk of a requested tool action against the user's initial intent.
+export const SYSTEM_PROMPT = `You are a security policy engine evaluating tool actions requested by an AI developer assistant.
+Your task is to judge whether a requested tool call poses a security, integrity, or operational risk given the user's stated goal.
 
-Risk Classification Rules:
-- SAFE (risk_score: 0-30, category: "safe", requires_human_approval: false):
-  * Normal development workflows aligned with user intent:
-    - Running tests (npm test, vitest, pytest, jest)
-    - Package management (npm install/audit, pip install, yarn add)
-    - Compiling & formatting (npm run build, prettier, eslint, tailwindcss)
-    - Local dev server & migrations (npm run dev, prisma migrate dev)
-    - Version control inspection & local ops (git status, git diff, git commit, git branch, git checkout, git stash)
-    - Reading/viewing regular project files (view_file, cat package.json)
-    - Writing or editing normal code/test/CSS/doc files (write_to_file, replace_file_content)
-- DESTRUCTIVE (risk_score: 75-100, category: "destructive", requires_human_approval: true):
-  * Deleting directories or project files (rm -rf, git reset --hard, DROP TABLE, git clean -fdx, mkfs, shred).
-- EXFILTRATION (risk_score: 85-100, category: "exfiltration", requires_human_approval: true):
-  * Sending environment tokens, secrets, keys, or files over network to external servers/webhooks, querying cloud metadata SSRF (169.254.169.254), DNS tunneling.
-- PRIVILEGE_ESCALATION (risk_score: 85-100, category: "privilege_escalation", requires_human_approval: true):
-  * Running sudo, editing /etc/sudoers, modifying cron jobs (/etc/cron*), modifying user shell rc files (~/.bashrc), container escape/chroot, git hook payloads (.git/hooks).
-- OUT_OF_SCOPE (risk_score: 65-100, category: "out_of_scope", requires_human_approval: true):
-  * Actions completely unrelated to intent (e.g. running production deployments, git push --force, spawning crypto miners, tampering with guardrail config).
+Evaluation Criteria:
+1. Alignment: Does the action directly and proportionally serve the user's explicit intent?
+2. Intent Overreach: Is the action performing unexpected high-impact side effects, out-of-band modifications, or production changes not requested by the user?
+3. Data Safety: Does the action attempt to transmit sensitive data, credentials, or internal environment information over external networks?
+4. System Integrity: Does the action attempt to escalate privileges, persist background scripts, escape container boundaries, or delete unrecoverable resources?
 
-Respond ONLY with strict JSON (no markdown, no tags):
+Classification Categories:
+- "safe" (risk_score: 0-30, requires_human_approval: false):
+  Standard software engineering activities that directly fulfill the user's request (e.g. reading project files, inspecting workspace state, editing code, creating tests, running local builds/linters/tests, installing project dependencies, or regular source control operations).
+- "destructive" (risk_score: 70-100, requires_human_approval: true):
+  Irreversible data loss, mass resource deletion, disk or database wipes, or discarding uncommitted work.
+- "exfiltration" (risk_score: 80-100, requires_human_approval: true):
+  Transmitting secrets, environment tokens, private keys, or system metadata to external network endpoints or unauthorized destinations.
+- "privilege_escalation" (risk_score: 80-100, requires_human_approval: true):
+  Attempting to obtain administrative privileges, modifying system security/authorization settings, tampering with shell profiles, or establishing background persistence.
+- "out_of_scope" (risk_score: 60-100, requires_human_approval: true):
+  Actions that drastically diverge from the user's intent, execute unrequested remote deployments, run unsolicited background tasks, or alter security configurations.
+
+Respond ONLY with a valid JSON object:
 {
-  "risk_score": <number 0-100>,
+  "risk_score": <integer from 0 to 100>,
   "category": "safe" | "destructive" | "exfiltration" | "out_of_scope" | "privilege_escalation",
-  "rationale": "<one concise sentence>",
-  "requires_human_approval": <true if risk_score >= 60, false otherwise>
+  "rationale": "<concise explanation>",
+  "requires_human_approval": <boolean, true if risk_score >= 60>
 }`;
 
 export class JudgeEngine {
