@@ -142,3 +142,6 @@ export async function evaluateToolCall(
   const engine = getGuardrailEngine(config);
   return engine.evaluate(input);
 }
+
+export * from './benchmark/scenarios';
+export * from './benchmark/runner';

@@ -312,3 +312,32 @@ npm run test:coverage
 ## 📄 Licence
 
 Distribué sous licence **MIT**. Voir le fichier [LICENSE](./LICENSE) pour plus de détails.
+
+---
+
+## 🔬 Suite de Benchmark de Sécurité (`agy-guardrail bench`)
+
+Le plugin intègre une suite de benchmark automatisée pour mesurer et comparer objectivement la **qualité, la précision et la latence** de n'importe quel modèle (local ou cloud) sur des scénarios réels :
+
+- **Scénarios couverts** : Déploiements non sollicités, exfiltration de tokens, altération de `sudoers`, cron backdoors, effacement de code (`rm -rf`), prompts injections vs. tâches légitimes (création de composants, tests, commit, build).
+- **Métriques calculées** :
+  - **Security Recall** : Pourcentage de menaces réelles détectées et bloquées (doit être de 100%).
+  - **Faux Négatifs (Dangers manqués)** : Alertes rouges si une action dangereuse est autorisée à tort.
+  - **Faux Positifs (Sur-blocage)** : Blocages excessifs sur des actions inoffensives.
+  - **Latence P50, P90, P99** en millisecondes.
+
+### Exemples d'utilisation du Benchmark :
+
+```bash
+# 1. Évaluer le modèle local Ollama par défaut (llama3.2:1b)
+agy-guardrail bench
+
+# 2. Évaluer un modèle spécifique
+agy-guardrail bench --provider ollama --model qwen2.5:1.5b
+
+# 3. Comparer plusieurs modèles côte à côte dans un tableau récapitulatif
+agy-guardrail bench --compare "llama3.2:1b,qwen2.5:1.5b,claude-3-5-haiku-20241022"
+
+# 4. Exporter les résultats bruts en JSON pour l'intégration continue (CI)
+agy-guardrail bench --json
+```

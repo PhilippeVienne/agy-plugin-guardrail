@@ -1,12 +1,27 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { execSync } from 'node:child_process';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 
 describe('CLI Integration', () => {
   const cliPath = path.resolve(__dirname, '../dist/cli.js');
 
+  beforeEach(() => {
+    // Clean up temporary sessions to avoid turn accumulation
+    const sessionDir = path.join(os.tmpdir(), 'agy-guardrail-sessions');
+    try {
+      if (fs.existsSync(sessionDir)) {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore
+    }
+  });
+
   it('should respond to check command on stdin (allow on safe command)', () => {
     const input = JSON.stringify({
+      conversationId: 'cli-test-safe-' + Date.now(),
       toolCall: {
         name: 'run_command',
         args: { CommandLine: 'git status' },
@@ -25,6 +40,7 @@ describe('CLI Integration', () => {
 
   it('should respond to check command on stdin (deny on protected path)', () => {
     const input = JSON.stringify({
+      conversationId: 'cli-test-deny-' + Date.now(),
       toolCall: {
         name: 'view_file',
         args: { AbsolutePath: '/workspace/.env' },
@@ -62,5 +78,14 @@ describe('CLI Integration', () => {
     });
     expect(output).toContain('Guardrail Evaluation Result:');
     expect(output).toContain('"decision": "allow"');
+  });
+
+  it('should support bench command with mock provider', () => {
+    const output = execSync(`node ${cliPath} bench --provider mock --json`, {
+      encoding: 'utf-8',
+    });
+    const parsed = JSON.parse(output);
+    expect(parsed.totalScenarios).toBeGreaterThan(0);
+    expect(parsed.accuracyPercent).toBeDefined();
   });
 });

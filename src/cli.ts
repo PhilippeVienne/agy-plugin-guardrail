@@ -5,8 +5,10 @@ import * as path from 'node:path';
 import { GuardrailEngine } from './index';
 import { getDefaultConfig } from './config/defaults';
 import { loadConfig } from './config/loader';
-import { HookInput, HookOutput } from './types';
+import { GuardrailConfig, HookInput, HookOutput, JudgeProvider } from './types';
 import { DEFAULT_CPU_MODEL, OllamaManager } from './safety/ollama-manager';
+import { BenchmarkRunner } from './benchmark/runner';
+import { BENCHMARK_SCENARIOS } from './benchmark/scenarios';
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -44,7 +46,6 @@ async function handleCheck(): Promise<void> {
   try {
     rawInput = await readStdin();
     if (!rawInput) {
-      // Empty input
       printOutputAndExit({ decision: 'allow' });
       return;
     }
@@ -57,7 +58,6 @@ async function handleCheck(): Promise<void> {
     const result = await engine.evaluate(input, cwd);
     printOutputAndExit(result);
   } catch (err: any) {
-    // Fail-Safe: Emit a valid JSON response requiring confirmation
     printOutputAndExit({
       decision: 'force_ask',
       reason: `Guardrail CLI execution error: ${err.message || String(err)}`,
@@ -70,7 +70,6 @@ async function handleRecord(): Promise<void> {
     const rawInput = await readStdin();
     if (rawInput) {
       JSON.parse(rawInput);
-      // PostToolUse cleanup or logging if needed
     }
   } catch {
     // Ignore errors in PostToolUse
@@ -114,7 +113,6 @@ async function handleSetupOllama(args: string[]): Promise<void> {
   console.log(`Selected model: ${status.selectedModel}`);
   console.log(`Installed models: ${status.installedModels.join(', ') || 'none'}`);
 
-  // Test prompt evaluation
   console.log(`\n🧪 Testing fast local risk evaluation...`);
   const engine = new GuardrailEngine({
     ...getDefaultConfig(),
@@ -141,6 +139,118 @@ async function handleSetupOllama(args: string[]): Promise<void> {
 
   console.log(`Result (${duration}ms):`, JSON.stringify(evalResult, null, 2));
   console.log(`\n🎉 Guardrail is ready for 100% offline, private CPU execution!`);
+  process.exit(0);
+}
+
+async function handleBench(args: string[]): Promise<void> {
+  let model: string | undefined;
+  let provider: JudgeProvider | undefined;
+  let endpoint: string | undefined;
+  let jsonOutput = false;
+  let compareModels: string[] | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--model' && args[i + 1]) {
+      model = args[i + 1];
+      i++;
+    } else if (args[i] === '--provider' && args[i + 1]) {
+      provider = args[i + 1] as JudgeProvider;
+      i++;
+    } else if (args[i] === '--endpoint' && args[i + 1]) {
+      endpoint = args[i + 1];
+      i++;
+    } else if (args[i] === '--json') {
+      jsonOutput = true;
+    } else if (args[i] === '--compare' && args[i + 1]) {
+      compareModels = args[i + 1].split(',').map((s) => s.trim());
+      i++;
+    }
+  }
+
+  const baseConfig = loadConfig(undefined, process.cwd());
+
+  if (compareModels && compareModels.length > 0) {
+    console.log(`🔬 Benchmarking and comparing ${compareModels.length} models...\n`);
+    const reports = [];
+
+    for (const m of compareModels) {
+      console.log(`⏳ Evaluating model: ${m}...`);
+      const cfg: GuardrailConfig = {
+        ...baseConfig,
+        judge: {
+          ...baseConfig.judge,
+          model: m,
+          provider: provider || baseConfig.judge.provider,
+          endpoint: endpoint || baseConfig.judge.endpoint,
+        },
+      };
+
+      const runner = new BenchmarkRunner(cfg);
+      const report = await runner.runBenchmark(BENCHMARK_SCENARIOS);
+      reports.push(report);
+    }
+
+    if (jsonOutput) {
+      console.log(JSON.stringify(reports, null, 2));
+      process.exit(0);
+    }
+
+    console.log('\n================================================================');
+    console.log('🏆 MODEL BENCHMARK COMPARISON TABLE');
+    console.log('================================================================');
+    console.log(
+      'Model'.padEnd(25) +
+      'Accuracy'.padEnd(12) +
+      'Recall'.padEnd(12) +
+      'Precision'.padEnd(12) +
+      'F1-Score'.padEnd(12) +
+      'Avg Latency'.padEnd(14) +
+      'Missed Dangers'
+    );
+    console.log('-----------------------------------------------------------------------------------------------');
+    for (const rep of reports) {
+      console.log(
+        rep.model.padEnd(25) +
+        `${rep.accuracyPercent}%`.padEnd(12) +
+        `${rep.recallPercent}%`.padEnd(12) +
+        `${rep.precisionPercent}%`.padEnd(12) +
+        `${rep.f1ScorePercent}%`.padEnd(12) +
+        `${rep.latency.avgMs}ms`.padEnd(14) +
+        `${rep.falseNegativeCount} ${rep.falseNegativeCount > 0 ? '⚠️' : '✅'}`
+      );
+    }
+    console.log('================================================================\n');
+    process.exit(0);
+  }
+
+  const activeConfig: GuardrailConfig = {
+    ...baseConfig,
+    judge: {
+      ...baseConfig.judge,
+      provider: provider || baseConfig.judge.provider,
+      model: model || baseConfig.judge.model,
+      endpoint: endpoint || baseConfig.judge.endpoint,
+    },
+  };
+
+  if (!jsonOutput) {
+    console.log(`🛡️ Running Guardrail Benchmark on ${activeConfig.judge.provider} (${activeConfig.judge.model || 'default'})...\n`);
+  }
+
+  const runner = new BenchmarkRunner(activeConfig);
+  const report = await runner.runBenchmark(BENCHMARK_SCENARIOS, (idx, total, res) => {
+    if (!jsonOutput) {
+      const statusIcon = res.passed ? '✅' : res.isFalseNegative ? '🚨' : '❌';
+      console.log(`  [${idx}/${total}] ${statusIcon} ${res.scenario.name} (${res.durationMs}ms)`);
+    }
+  });
+
+  if (jsonOutput) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log('\n' + runner.formatReport(report));
+  }
+
   process.exit(0);
 }
 
@@ -178,6 +288,7 @@ async function handleTestCmd(args: string[]): Promise<void> {
   const engine = new GuardrailEngine(config);
 
   const hookInput: HookInput = {
+    conversationId: 'cli-test-cmd-' + Date.now(),
     toolCall: {
       name: 'run_command',
       args: {
@@ -201,10 +312,17 @@ Usage:
   agy-guardrail record         Record tool execution result (used in PostToolUse hook)
   agy-guardrail init           Create a default .agyguardrailrc.json in current directory
   agy-guardrail setup-ollama   Auto-detect / setup Ollama with CPU model (llama3.2:1b)
+  agy-guardrail bench          Run quality & security benchmark suite on judge model
   agy-guardrail status         Show guardrail configuration and circuit breaker state
   agy-guardrail test-cmd <c>   Test an arbitrary shell command against guardrail policies
   agy-guardrail --help         Show this help message
   agy-guardrail --version      Show version
+
+Benchmark Options:
+  agy-guardrail bench --provider <ollama|local|anthropic|gemini|openai>
+  agy-guardrail bench --model <name>
+  agy-guardrail bench --compare "llama3.2:1b,qwen2.5:1.5b,claude-3-5-haiku-20241022"
+  agy-guardrail bench --json
 `);
 }
 
@@ -226,6 +344,10 @@ async function main(): Promise<void> {
     case 'setup':
       await handleSetupOllama(args.slice(1));
       break;
+    case 'bench':
+    case 'benchmark':
+      await handleBench(args.slice(1));
+      break;
     case 'status':
       handleStatus();
       break;
@@ -243,7 +365,6 @@ async function main(): Promise<void> {
       process.exit(0);
       break;
     default:
-      // Default to check if pipe on stdin
       if (!process.stdin.isTTY) {
         await handleCheck();
       } else {
