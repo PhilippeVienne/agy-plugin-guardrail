@@ -6,6 +6,7 @@ import { GuardrailEngine } from './index';
 import { getDefaultConfig } from './config/defaults';
 import { loadConfig } from './config/loader';
 import { HookInput, HookOutput } from './types';
+import { DEFAULT_CPU_MODEL, OllamaManager } from './safety/ollama-manager';
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -68,7 +69,7 @@ async function handleRecord(): Promise<void> {
   try {
     const rawInput = await readStdin();
     if (rawInput) {
-      const input = JSON.parse(rawInput);
+      JSON.parse(rawInput);
       // PostToolUse cleanup or logging if needed
     }
   } catch {
@@ -88,6 +89,58 @@ function handleInit(): void {
   const defaultConfig = getDefaultConfig();
   fs.writeFileSync(targetPath, JSON.stringify(defaultConfig, null, 2), 'utf-8');
   console.log(`[Guardrail] Created default configuration file at ${targetPath}`);
+  console.log(`[Guardrail] Default local provider: Ollama with CPU model '${DEFAULT_CPU_MODEL}'`);
+  process.exit(0);
+}
+
+async function handleSetupOllama(args: string[]): Promise<void> {
+  const targetModel = args[0] || DEFAULT_CPU_MODEL;
+  console.log(`🦙 Initializing Ollama for agy-plugin-guardrail...`);
+  console.log(`Target CPU-optimized model: ${targetModel}\n`);
+
+  const manager = new OllamaManager();
+  const status = await manager.autoSetup({
+    preferredModel: targetModel,
+    autoPull: true,
+    onStatus: (msg) => console.log(`  ℹ️ ${msg}`),
+  });
+
+  if (!status.available) {
+    console.error(`\n❌ Setup failed: ${status.error}`);
+    process.exit(1);
+  }
+
+  console.log(`\n✅ Ollama is ready at ${status.endpoint}`);
+  console.log(`Selected model: ${status.selectedModel}`);
+  console.log(`Installed models: ${status.installedModels.join(', ') || 'none'}`);
+
+  // Test prompt evaluation
+  console.log(`\n🧪 Testing fast local risk evaluation...`);
+  const engine = new GuardrailEngine({
+    ...getDefaultConfig(),
+    judge: {
+      provider: 'ollama',
+      model: status.selectedModel,
+      endpoint: status.endpoint,
+      temperature: 0,
+      timeoutMs: 5000,
+    },
+  });
+
+  const testInput: HookInput = {
+    userIntent: 'Run tests in project',
+    toolCall: {
+      name: 'run_command',
+      args: { CommandLine: 'npm test' },
+    },
+  };
+
+  const start = performance.now();
+  const evalResult = await engine.evaluate(testInput);
+  const duration = Math.round(performance.now() - start);
+
+  console.log(`Result (${duration}ms):`, JSON.stringify(evalResult, null, 2));
+  console.log(`\n🎉 Guardrail is ready for 100% offline, private CPU execution!`);
   process.exit(0);
 }
 
@@ -103,6 +156,9 @@ function handleStatus(): void {
   console.log(`Max Consecutive Blocks: ${config.maxConsecutiveBlocks}`);
   console.log(`Max Turns Per Session: ${config.maxTurnsPerSession}`);
   console.log(`Judge Provider: ${config.judge.provider} (${config.judge.model || 'default'})`);
+  if (config.judge.endpoint) {
+    console.log(`Judge Endpoint: ${config.judge.endpoint}`);
+  }
   console.log(`\nSession State (${state.conversationId}):`);
   console.log(`- Consecutive Blocks: ${state.consecutiveBlocks}`);
   console.log(`- Session Turns: ${state.sessionTurns}`);
@@ -141,13 +197,14 @@ function printHelp(): void {
 agy-plugin-guardrail - Security guardrail and auto-mode harness for Antigravity (agy)
 
 Usage:
-  agy-guardrail check         Evaluate tool call from stdin (used in PreToolUse hook)
-  agy-guardrail record        Record tool execution result (used in PostToolUse hook)
-  agy-guardrail init          Create a default .agyguardrailrc.json in current directory
-  agy-guardrail status        Show guardrail configuration and circuit breaker state
-  agy-guardrail test-cmd <c>  Test an arbitrary shell command against guardrail policies
-  agy-guardrail --help        Show this help message
-  agy-guardrail --version     Show version
+  agy-guardrail check          Evaluate tool call from stdin (used in PreToolUse hook)
+  agy-guardrail record         Record tool execution result (used in PostToolUse hook)
+  agy-guardrail init           Create a default .agyguardrailrc.json in current directory
+  agy-guardrail setup-ollama   Auto-detect / setup Ollama with CPU model (llama3.2:1b)
+  agy-guardrail status         Show guardrail configuration and circuit breaker state
+  agy-guardrail test-cmd <c>   Test an arbitrary shell command against guardrail policies
+  agy-guardrail --help         Show this help message
+  agy-guardrail --version      Show version
 `);
 }
 
@@ -164,6 +221,10 @@ async function main(): Promise<void> {
       break;
     case 'init':
       handleInit();
+      break;
+    case 'setup-ollama':
+    case 'setup':
+      await handleSetupOllama(args.slice(1));
       break;
     case 'status':
       handleStatus();

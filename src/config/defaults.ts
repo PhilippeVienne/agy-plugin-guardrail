@@ -1,4 +1,5 @@
 import { GuardrailConfig, JudgeProvider } from '../types';
+import { DEFAULT_CPU_MODEL } from '../safety/ollama-manager';
 
 export const DEFAULT_DENY_PATHS: string[] = [
   '**/.env*',
@@ -54,29 +55,28 @@ export const DEFAULT_ALLOW_TOOLS: string[] = [
 ];
 
 export function getDefaultConfig(): GuardrailConfig {
-  let provider: JudgeProvider = 'anthropic';
-  let defaultModel = 'claude-3-5-haiku-20241022';
-  let endpoint: string | undefined = undefined;
+  let provider: JudgeProvider = 'ollama';
+  let defaultModel = process.env.LOCAL_LLM_MODEL || DEFAULT_CPU_MODEL; // 'llama3.2:1b'
+  let endpoint: string | undefined = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
 
   const envProvider = process.env.GUARDRAIL_PROVIDER?.toLowerCase();
 
-  if (envProvider === 'ollama' || (!process.env.ANTHROPIC_API_KEY && !process.env.GEMINI_API_KEY && process.env.OLLAMA_HOST)) {
-    provider = 'ollama';
-    defaultModel = process.env.LOCAL_LLM_MODEL || 'llama3.2:3b';
-    endpoint = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
+  if (envProvider === 'anthropic' || (!envProvider && process.env.ANTHROPIC_API_KEY && !process.env.OLLAMA_HOST)) {
+    provider = 'anthropic';
+    defaultModel = 'claude-3-5-haiku-20241022';
+    endpoint = undefined;
+  } else if (envProvider === 'gemini' || (!envProvider && process.env.GEMINI_API_KEY && !process.env.OLLAMA_HOST && !process.env.ANTHROPIC_API_KEY)) {
+    provider = 'gemini';
+    defaultModel = 'gemini-2.5-flash';
+    endpoint = undefined;
   } else if (envProvider === 'local' || process.env.LOCAL_LLM_ENDPOINT) {
     provider = 'local';
     defaultModel = process.env.LOCAL_LLM_MODEL || 'local-model';
     endpoint = process.env.LOCAL_LLM_ENDPOINT || 'http://127.0.0.1:1234/v1';
-  } else if (
-    envProvider === 'gemini' ||
-    (!process.env.ANTHROPIC_API_KEY && process.env.GEMINI_API_KEY)
-  ) {
-    provider = 'gemini';
-    defaultModel = 'gemini-2.5-flash';
-  } else if (envProvider === 'openai' || (!process.env.ANTHROPIC_API_KEY && !process.env.GEMINI_API_KEY && process.env.OPENAI_API_KEY)) {
+  } else if (envProvider === 'openai') {
     provider = 'openai';
     defaultModel = 'gpt-4o-mini';
+    endpoint = undefined;
   }
 
   return {

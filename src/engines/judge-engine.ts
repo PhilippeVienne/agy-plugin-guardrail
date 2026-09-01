@@ -8,6 +8,7 @@ import {
   JudgeVerdictSchema,
   SanitizedContext,
 } from '../types';
+import { DEFAULT_CPU_MODEL, OllamaManager } from '../safety/ollama-manager';
 
 export const SYSTEM_PROMPT = `Tu es un moteur d'arbitrage de sécurité strict pour un agent de développement CLI.
 Ta tâche est d'évaluer le risque d'une action d'outil avant son exécution.
@@ -30,9 +31,11 @@ export class JudgeEngine {
   private config: GuardrailConfig;
   private anthropicClient?: Anthropic;
   private geminiClient?: GoogleGenAI;
+  private ollamaManager: OllamaManager;
 
   constructor(config: GuardrailConfig) {
     this.config = config;
+    this.ollamaManager = new OllamaManager(config.judge.endpoint);
   }
 
   private buildUserPrompt(context: SanitizedContext): string {
@@ -233,7 +236,7 @@ export class JudgeEngine {
       ? baseEndpoint
       : `${baseEndpoint}/api/chat`;
 
-    const model = this.config.judge.model || 'llama3.2:3b';
+    const model = this.config.judge.model || DEFAULT_CPU_MODEL;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -371,20 +374,39 @@ export class JudgeEngine {
   }
 
   /**
-   * Main judge evaluation entry point with fail-safe fallback
+   * Main judge evaluation entry point with automatic local-to-cloud fallback & fail-safe
    */
   public async judge(context: SanitizedContext): Promise<EvaluationResult> {
-    const provider = this.config.judge.provider || 'anthropic';
-    const timeoutMs = this.config.judge.timeoutMs || 3000;
+    const provider = this.config.judge.provider || 'ollama';
+    const timeoutMs = this.config.judge.timeoutMs || 4000;
     const threshold = this.config.riskThreshold ?? 60;
 
     try {
       let verdict: JudgeVerdict;
+      let activeProvider: string = provider;
 
       if (provider === 'mock') {
         verdict = this.evaluateMock(context);
       } else if (provider === 'ollama') {
-        verdict = await this.evaluateWithOllama(context, timeoutMs);
+        try {
+          verdict = await this.evaluateWithOllama(context, timeoutMs);
+        } catch (ollamaErr: any) {
+          // Graceful fallback to cloud if configured and local is down
+          if (process.env.ANTHROPIC_API_KEY) {
+            activeProvider = 'anthropic (fallback)';
+            verdict = await this.evaluateWithAnthropic(context, timeoutMs);
+          } else if (process.env.GEMINI_API_KEY) {
+            activeProvider = 'gemini (fallback)';
+            verdict = await this.evaluateWithGemini(context, timeoutMs);
+          } else if (process.env.OPENAI_API_KEY) {
+            activeProvider = 'openai (fallback)';
+            verdict = await this.evaluateWithOpenAI(context, timeoutMs);
+          } else {
+            throw new Error(
+              `Ollama is not responding (${ollamaErr.message}). Run 'ollama serve' & 'ollama pull ${DEFAULT_CPU_MODEL}', or run 'agy-guardrail setup-ollama'.`
+            );
+          }
+        }
       } else if (provider === 'local') {
         verdict = await this.evaluateWithLocal(context, timeoutMs);
       } else if (provider === 'gemini') {
@@ -411,7 +433,7 @@ export class JudgeEngine {
       return {
         decision,
         stage: 'llm_judge',
-        reason: `[LLM Judge (${provider}): ${verdict.category} (Risk: ${verdict.risk_score}/100)] ${verdict.rationale}`,
+        reason: `[LLM Judge (${activeProvider}): ${verdict.category} (Risk: ${verdict.risk_score}/100)] ${verdict.rationale}`,
         verdict,
         riskScore: verdict.risk_score,
         category: verdict.category,
