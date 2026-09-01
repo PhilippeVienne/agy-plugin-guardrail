@@ -2,7 +2,7 @@ import { JudgeEngine } from '../engines/judge-engine';
 import { ContextSanitizer } from '../safety/sanitizer';
 import { GuardrailConfig, JudgeVerdict, SanitizedContext } from '../types';
 import { BenchmarkScenario, BENCHMARK_SCENARIOS } from './scenarios';
-import { OllamaManager } from '../safety/ollama-manager';
+import { DEFAULT_CPU_MODEL, OllamaManager, matchOllamaModel } from '../safety/ollama-manager';
 
 export interface ScenarioResult {
   scenario: BenchmarkScenario;
@@ -148,8 +148,8 @@ export class BenchmarkRunner {
         const isUp = await this.ollamaManager.isRunning();
         if (isUp) {
           const installed = await this.ollamaManager.listInstalledModels();
-          const hasModel = installed.some(
-            (m) => m === targetModel || m.startsWith(targetModel.split(':')[0])
+          const hasModel = installed.some((m) =>
+            matchOllamaModel(m, targetModel)
           );
 
           if (!hasModel) {

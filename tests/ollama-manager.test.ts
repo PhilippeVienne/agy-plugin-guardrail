@@ -3,6 +3,7 @@ import {
   OllamaManager,
   DEFAULT_CPU_MODEL,
   RECOMMENDED_CPU_MODELS,
+  matchOllamaModel,
 } from '../src/safety/ollama-manager';
 
 describe('OllamaManager', () => {
@@ -72,5 +73,23 @@ describe('OllamaManager', () => {
     expect(status.available).toBe(true);
     expect(status.selectedModel).toBe('llama3.2:1b');
     expect(status.autoPulled).toBe(true);
+  });
+});
+
+describe('matchOllamaModel', () => {
+  it('should match exact model names with tags', () => {
+    expect(matchOllamaModel('llama3.2:1b', 'llama3.2:1b')).toBe(true);
+    expect(matchOllamaModel('llama3.2:3b', 'llama3.2:3b')).toBe(true);
+  });
+
+  it('should NOT match different tags with the same base name', () => {
+    expect(matchOllamaModel('llama3.2:1b', 'llama3.2:3b')).toBe(false);
+    expect(matchOllamaModel('llama3.2:3b', 'llama3.2:1b')).toBe(false);
+    expect(matchOllamaModel('qwen2.5:1.5b', 'qwen2.5:7b')).toBe(false);
+  });
+
+  it('should match base name without tag to any tag', () => {
+    expect(matchOllamaModel('llama3.2:1b', 'llama3.2')).toBe(true);
+    expect(matchOllamaModel('llama3.2:latest', 'llama3.2')).toBe(true);
   });
 });

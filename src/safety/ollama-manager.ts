@@ -17,6 +17,27 @@ export const RECOMMENDED_CPU_MODELS = [
   'mistral:latest',
 ];
 
+export function matchOllamaModel(installedName: string, targetName: string): boolean {
+  const normInstalled = installedName.trim();
+  const normTarget = targetName.trim();
+
+  if (normInstalled === normTarget) return true;
+
+  const [instBase, instTag = 'latest'] = normInstalled.split(':');
+  const [targetBase, targetTag = 'latest'] = normTarget.split(':');
+
+  if (instBase === targetBase && instTag === targetTag) {
+    return true;
+  }
+
+  // If user asked for base name without tag (e.g. "llama3.2"), match any installed tag
+  if (!normTarget.includes(':') && instBase === normTarget) {
+    return true;
+  }
+
+  return false;
+}
+
 export interface OllamaSetupStatus {
   available: boolean;
   endpoint: string;
@@ -103,18 +124,18 @@ export class OllamaManager {
     installedModels: string[],
     preferredModel?: string
   ): string | null {
-    if (preferredModel && installedModels.some((m) => m.startsWith(preferredModel))) {
-      return installedModels.find((m) => m.startsWith(preferredModel)) || preferredModel;
+    if (preferredModel) {
+      const directMatch = installedModels.find((m) =>
+        matchOllamaModel(m, preferredModel)
+      );
+      if (directMatch) return directMatch;
     }
 
     for (const rec of RECOMMENDED_CPU_MODELS) {
-      const match = installedModels.find(
-        (m) => m === rec || m.startsWith(rec.split(':')[0])
-      );
+      const match = installedModels.find((m) => matchOllamaModel(m, rec));
       if (match) return match;
     }
 
-    // If any model exists, return the first one
     return installedModels[0] || null;
   }
 
@@ -198,12 +219,7 @@ export class OllamaManager {
   }
 
   /**
-   * Full automated setup:
-   * 1. Probe Ollama daemon
-   * 2. Start daemon if binary exists and not running
-   * 3. Check installed models
-   * 4. Auto-pull lightweight CPU model (default: llama3.2:1b) if needed
-   * 5. Preload / warm up model in RAM
+   * Full automated setup
    */
   public async autoSetup(options?: {
     preferredModel?: string;
@@ -239,7 +255,7 @@ export class OllamaManager {
     let autoPulled = false;
 
     if (!selected && shouldAutoPull) {
-      options?.onStatus?.(`Downloading lightweight CPU model '${targetModel}' (~1.3GB)...`);
+      options?.onStatus?.(`Downloading lightweight CPU model '${targetModel}'...`);
       try {
         await this.pullModel(targetModel);
         selected = targetModel;

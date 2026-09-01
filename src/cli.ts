@@ -6,7 +6,7 @@ import { GuardrailEngine } from './index';
 import { getDefaultConfig } from './config/defaults';
 import { loadConfig } from './config/loader';
 import { GuardrailConfig, HookInput, HookOutput, JudgeProvider } from './types';
-import { DEFAULT_CPU_MODEL, RECOMMENDED_CPU_MODELS, OllamaManager } from './safety/ollama-manager';
+import { DEFAULT_CPU_MODEL, RECOMMENDED_CPU_MODELS, OllamaManager, matchOllamaModel } from './safety/ollama-manager';
 import { BenchmarkRunner } from './benchmark/runner';
 import { BENCHMARK_SCENARIOS } from './benchmark/scenarios';
 
@@ -100,16 +100,21 @@ async function handlePull(args: string[]): Promise<void> {
     process.exit(1);
   }
 
+  const rawArgs = args
+    .flatMap((a) => a.split(','))
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const modelsToPull =
-    args.length > 0 && args[0] !== '--all'
-      ? args
+    rawArgs.length > 0 && rawArgs[0] !== '--all'
+      ? rawArgs
       : [DEFAULT_CPU_MODEL, 'qwen2.5:1.5b', 'llama3.2:3b'];
 
   console.log(`📥 Pre-pulling ${modelsToPull.length} Ollama models for CPU execution...\n`);
   const installed = await manager.listInstalledModels();
 
   for (const m of modelsToPull) {
-    const hasModel = installed.some((inst) => inst === m || inst.startsWith(m.split(':')[0]));
+    const hasModel = installed.some((inst) => matchOllamaModel(inst, m));
     if (hasModel) {
       console.log(`  • ${m.padEnd(20)}: Already installed ✅`);
     } else {
@@ -215,9 +220,7 @@ async function handleBench(args: string[]): Promise<void> {
       if (isUp) {
         const installed = await manager.listInstalledModels();
         for (const m of compareModels) {
-          const hasModel = installed.some(
-            (inst) => inst === m || inst.startsWith(m.split(':')[0])
-          );
+          const hasModel = installed.some((inst) => matchOllamaModel(inst, m));
           if (!hasModel) {
             console.log(`📥 Model '${m}' not found locally. Downloading from Ollama...`);
             try {
