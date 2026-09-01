@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ./dist/cli.js check",
-            "timeout": 10
+            "command": "agy-guardrail check",
+            "timeout": 15
           }
         ]
       }
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ./dist/cli.js record",
+            "command": "agy-guardrail record",
             "timeout": 5
           }
         ]
