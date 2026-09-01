@@ -1,0 +1,30 @@
+{
+  "guardrail-pre-tool": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/cli.js check",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "guardrail-post-tool": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/cli.js record",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

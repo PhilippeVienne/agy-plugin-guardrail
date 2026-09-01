@@ -1,0 +1,100 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AgyGuardrailConfig",
+  "description": "Configuration schema for agy-plugin-guardrail",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "URI to the schema"
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Enable or disable guardrail evaluation globally",
+      "default": true
+    },
+    "riskThreshold": {
+      "type": "number",
+      "description": "Risk score threshold (0-100) above which manual confirmation is triggered",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 60
+    },
+    "maxConsecutiveBlocks": {
+      "type": "integer",
+      "description": "Number of consecutive blocked actions before circuit breaker triggers interactive REPL / manual confirmation",
+      "minimum": 1,
+      "default": 3
+    },
+    "maxTurnsPerSession": {
+      "type": "integer",
+      "description": "Maximum autonomous turns allowed per session before requiring human confirmation",
+      "minimum": 1,
+      "default": 30
+    },
+    "judge": {
+      "type": "object",
+      "description": "Configuration for the fast LLM security judge",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["anthropic", "gemini", "openai", "mock"],
+          "default": "anthropic"
+        },
+        "model": {
+          "type": "string",
+          "description": "LLM model name (e.g. claude-3-5-haiku-20241022 or gemini-2.5-flash)"
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "API key for the judge model (defaults to ANTHROPIC_API_KEY / GEMINI_API_KEY env vars)"
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.0
+        },
+        "timeoutMs": {
+          "type": "number",
+          "minimum": 100,
+          "default": 3000
+        }
+      },
+      "additionalProperties": false
+    },
+    "rules": {
+      "type": "object",
+      "description": "Static policy rules",
+      "properties": {
+        "denyPaths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Glob patterns for paths blocked from access/modification"
+        },
+        "denyCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Patterns or regex for shell commands that are strictly blocked"
+        },
+        "allowCommands": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Regex patterns for safe commands allowed directly without LLM judge"
+        },
+        "denyTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Tool names explicitly forbidden"
+        },
+        "allowTools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Safe read tools allowed directly when not targeting denyPaths"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
