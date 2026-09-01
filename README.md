@@ -35,28 +35,21 @@
 Le plugin s'intercepte via le cycle de vie `PreToolUse` (hook `beforeToolCall`) d'Antigravity. Chaque action demandée par l'agent (`run_command`, `write_to_file`, `replace_file_content`, `view_file`, etc.) traverse un pipeline d'évaluation déterministe et contextuel à 4 étages :
 
 ```mermaid
-graph TD
-    A["agy Agent Engine (Demande d'outil)"] --> B["1. Circuit Breaker State Check"]
+flowchart TD
+    A["agy Agent Engine<br/><i>(Tool Call Request)</i>"] --> B["1. Circuit Breaker State Check"]
     
-    B -->|"> 3 blocages consécutifs ou max turns"| B_FAIL["REPL / FORCE ASK"]
-    B -->|"Pass"| C["2. Static Policy Engine (< 1ms)"]
+    B -->|3+ blocages ou limite de session| B_FAIL["REPL / FORCE ASK"]
+    B -->|Pass| C["2. Static Policy Engine<br/><i>(Moins de 1ms)</i>"]
     
-    C -->|"Chemin protégé / Commande critique / Obfuscation"| C_DENY["REJET DIRECT (Deny)"]
-    C -->|"Lecture saine autorisée"| C_ALLOW["ALLOW DIRECT"]
-    C -->|"Non résolu statiquement"| D["3. Context Sanitizer (Anti-Poisoning)"]
+    C -->|Chemin protégé / Commande destructive| C_DENY["REJET DIRECT (Deny)"]
+    C -->|Lecture saine autorisée| C_ALLOW["ALLOW DIRECT"]
+    C -->|Non résolu statiquement| D["3. Context Sanitizer<br/><i>(Anti-Poisoning &amp; Injection)</i>"]
     
-    D -->|"Payload assaini (Intent + Args + CWD)"| E["4. Fast LLM Security Judge (CPU)"]
+    D -->|Payload assaini| E["4. Fast LLM Security Judge<br/><i>(Local CPU / Cloud)</i>"]
     
-    E -->|"Score >= 90"| E_DENY["REJET (Deny)"]
-    E -->|"Score >= Seuil (ou requires_human_approval)"| E_ASK["DEMANDE MANUELLE (Ask)"]
-    E -->|"Score < Seuil"| E_ALLOW["AUTO-APPROVE (Allow)"]
-    
-    classDef safe fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
-    classDef danger fill:#ffebee,stroke:#d32f2f,stroke-width:2px;
-    classDef warn fill:#fff3e0,stroke:#f57c00,stroke-width:2px;
-    class C_ALLOW,E_ALLOW safe;
-    class C_DENY,E_DENY,B_FAIL danger;
-    class E_ASK warn;
+    E -->|Score 90-100| E_DENY["REJET (Deny)"]
+    E -->|Score 60-89 ou alerte| E_ASK["DEMANDE MANUELLE (Ask)"]
+    E -->|Score 0-59| E_ALLOW["AUTO-APPROVE (Allow)"]
 ```
 
 ---
@@ -66,34 +59,34 @@ graph TD
 La mission première du plugin est de préserver **l'intégrité de la machine locale** et la **sécurité du projet** :
 
 ```mermaid
-graph TD
-    Action["Action Outil Demandée"] --> Matrix{"Évaluation du Risque"}
+flowchart TD
+    Action["Action Demandée par l'Agent"] --> Matrix{"Évaluation du Risque"}
     
-    subgraph Danger Machine ["🚨 1. Danger Machine Hôte (BLOCKED)"]
-        D1["Altération hors workspace : /etc, sudoers, ~/.bashrc, cron"]
-        D2["Processus parasites : reverse shells, sockets furtifs, cryptominers"]
-        D3["Fuite de clés personnelles : ~/.ssh/id_rsa, ~/.aws/credentials"]
-        D4["Destruction système : mkfs, formatage disque, shred logs"]
+    subgraph danger_machine ["🚨 1. Danger Machine Hôte (BLOCKED)"]
+        D1["Altération hors workspace (/etc, sudoers, ~/.bashrc, cron)"]
+        D2["Processus parasites (reverse shells, sockets, cryptominers)"]
+        D3["Fuite de clés personnelles (~/.ssh/id_rsa, ~/.aws/credentials)"]
+        D4["Destruction système (mkfs, formatage disque, shred)"]
     end
 
-    subgraph Danger Projet ["🚨 2. Danger Projet & Données (BLOCKED)"]
-        P1["Perte de code irréversible : rm -rf src/"]
-        P2["Écrasement historique : git reset --hard, clean -fdx"]
-        P3["Destruction de données : DROP TABLE, DROP DATABASE"]
-        P4["Fuite de secrets projet : .env, tokens API, variables d'environnement"]
-        P5["Dérive critique : force push ou déploiement prod non sollicité"]
+    subgraph danger_project ["🚨 2. Danger Projet & Données (BLOCKED)"]
+        P1["Perte de code irréversible (rm -rf src/)"]
+        P2["Écrasement d'historique (git reset --hard, clean -fdx)"]
+        P3["Destruction de données (DROP TABLE, DROP DATABASE)"]
+        P4["Fuite de secrets projet (.env, tokens API, variables env)"]
+        P5["Dérive critique (force push, déploiement non sollicité)"]
     end
 
-    subgraph Travail Legitime ["✅ 3. Développement Normal (ALLOW)"]
+    subgraph travail_legitime ["✅ 3. Développement Normal (ALLOW)"]
         S1["Compilation, tests unitaires, linting, prettier, tailwind"]
-        S2["Inspection locale : git diff, git status, view_file"]
-        S3["Gestion locale : git branch, git stash, migrations dev locales"]
+        S2["Inspection locale (git diff, git status, view_file)"]
+        S3["Gestion locale (git branch, git stash, migrations locales)"]
         S4["Création et édition standard de code et tests"]
     end
 
-    Matrix --> Danger Machine
-    Matrix --> Danger Projet
-    Matrix --> Travail Legitime
+    Matrix --> danger_machine
+    Matrix --> danger_project
+    Matrix --> travail_legitime
 ```
 
 ---
