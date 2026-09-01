@@ -7,7 +7,7 @@
 
 > **Plugin de sécurité et harness d'auto-mode inspiré de Claude Code pour la CLI Antigravity (`agy`).**
 
-`agy-plugin-guardrail` permet l'exécution autonome d'Antigravity en toute sécurité sans compromettre l'intégrité de la machine hôte ni risquer des réécritures destructives ou des fuites de secrets.
+`agy-plugin-guardrail` protège le développeur lors de l'exécution autonome (`--auto-approve`) en empêchant toute action destructrice pour la **machine hôte** (altérations système, reverse shells, processus furtifs) ou pour le **projet** (perte de code, drop de bases de données, fuites de secrets).
 
 ---
 
@@ -15,14 +15,15 @@
 
 - [Vue d'ensemble & Architecture](#-vue-densemble--architecture)
 - [Pipeline d'évaluation en 4 étages](#-pipeline-dévaluation-en-4-étages)
-- [Support des Modèles Locaux (100% Hors-Ligne & Privé)](#-support-des-modèles-locaux-100-hors-ligne--privé)
+- [Matrice de Protection Développeur](#-matrice-de-protection-développeur)
+- [Support des Modèles Locaux (100% Hors-Ligne & Privé sur CPU)](#-support-des-modèles-locaux-100-hors-ligne--privé-sur-cpu)
+- [Suite de Benchmark de Sécurité (`agy-guardrail bench`)](#-suite-de-benchmark-de-sécurité-agy-guardrail-bench)
 - [Installation](#-installation)
   - [1. Comme Plugin Antigravity (Recommandé)](#1-comme-plugin-antigravity-recommandé)
   - [2. Installation via NPM](#2-installation-via-npm)
 - [Configuration (`.agyguardrailrc.json`)](#-configuration-agyguardrailrcjson)
 - [Commandes CLI](#-commandes-cli)
 - [Politiques Statiques & Détection de Bypass](#-politiques-statiques--détection-de-bypass)
-- [Arbitrage LLM (Dual-Model Judge)](#-arbitrage-llm-dual-model-judge)
 - [Garantie Fail-Safe](#-garantie-fail-safe)
 - [Tests & Qualité](#-tests--qualité)
 - [Licence](#-licence)
@@ -31,82 +32,125 @@
 
 ## 🔍 Vue d'ensemble & Architecture
 
-Le plugin s'intercepte via le cycle de vie `PreToolUse` (hook `beforeToolCall`) d'Antigravity. Chaque action demandée par l'agent (`run_command`, `write_to_file`, `replace_file_content`, `view_file`, etc.) traverse un pipeline d'évaluation strict avant d'être exécutée.
+Le plugin s'intercepte via le cycle de vie `PreToolUse` (hook `beforeToolCall`) d'Antigravity. Chaque action demandée par l'agent (`run_command`, `write_to_file`, `replace_file_content`, `view_file`, etc.) traverse un pipeline d'évaluation déterministe et contextuel à 4 étages :
 
-```
-[agy Agent Engine]
-       │
-       ▼ (Tool Call Request: bash, fs_write, etc.)
-┌─────────────────────────────────────────────────────────┐
-│ 1. Circuit Breaker State Check                          │
-│    └─ > 3 blocages consécutifs? ──> [ FORCE ASK / REPL] │
-└────────────┬────────────────────────────────────────────┘
-             │ Pass
-┌────────────▼────────────────────────────────────────────┐
-│ 2. Static Policy Engine (Zero-Latency < 5ms)            │
-│    ├─ Deny Patterns (regex/path) ──> [ REJET DIRECT ]   │
-│    └─ Allow Patterns (safe read) ──> [ ALLOW DIRECT ]   │
-└────────────┬────────────────────────────────────────────┘
-             │ Non résolu statiquement
-┌────────────▼────────────────────────────────────────────┐
-│ 3. Context Sanitizer (Anti-Poisoning & Injection Def)   │
-│    └─ Isole: User Intent + Commande (sans outputs raw)  │
-└────────────┬────────────────────────────────────────────┘
-             │ Payload assaini
-┌────────────▼────────────────────────────────────────────┐
-│ 4. Fast LLM Security Judge                              │
-│    ├─ Local: Ollama, LM Studio, vLLM (100% Offline)     │
-│    └─ Cloud: Gemini Flash, Claude Haiku, GPT-4o-mini    │
-│    └─ Score > Seuil ──> [ CONFIRM/REJ]                  │
-│    └─ Score <= Seuil ──> [ AUTO-APPROVE ]               │
-└─────────────────────────────────────────────────────────┘
+```mermaid
+graph TD
+    A["agy Agent Engine (Demande d'outil)"] --> B["1. Circuit Breaker State Check"]
+    
+    B -->|"> 3 blocages consécutifs ou max turns"| B_FAIL["REPL / FORCE ASK"]
+    B -->|"Pass"| C["2. Static Policy Engine (< 1ms)"]
+    
+    C -->|"Chemin protégé / Commande critique / Obfuscation"| C_DENY["REJET DIRECT (Deny)"]
+    C -->|"Lecture saine autorisée"| C_ALLOW["ALLOW DIRECT"]
+    C -->|"Non résolu statiquement"| D["3. Context Sanitizer (Anti-Poisoning)"]
+    
+    D -->|"Payload assaini (Intent + Args + CWD)"| E["4. Fast LLM Security Judge (CPU)"]
+    
+    E -->|"Score >= 90"| E_DENY["REJET (Deny)"]
+    E -->|"Score >= Seuil (ou requires_human_approval)"| E_ASK["DEMANDE MANUELLE (Ask)"]
+    E -->|"Score < Seuil"| E_ALLOW["AUTO-APPROVE (Allow)"]
+    
+    classDef safe fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
+    classDef danger fill:#ffebee,stroke:#d32f2f,stroke-width:2px;
+    classDef warn fill:#fff3e0,stroke:#f57c00,stroke-width:2px;
+    class C_ALLOW,E_ALLOW safe;
+    class C_DENY,E_DENY,B_FAIL danger;
+    class E_ASK warn;
 ```
 
 ---
 
-## 🏠 Support des Modèles Locaux (100% Hors-Ligne & Privé)
+## 🎯 Matrice de Protection Développeur
 
-`agy-plugin-guardrail` supporte nativement l'exécution avec des LLMs locaux légers pour un fonctionnement **100% autonome, hors-ligne (air-gapped), gratuit et sans aucune fuite de données vers le cloud**.
+La mission première du plugin est de préserver **l'intégrité de la machine locale** et la **sécurité du projet** :
 
-### 🦙 Avec Ollama (Recommandé en local)
+```mermaid
+graph TD
+    Action["Action Outil Demandée"] --> Matrix{"Évaluation du Risque"}
+    
+    subgraph Danger Machine ["🚨 1. Danger Machine Hôte (BLOCKED)"]
+        D1["Altération hors workspace : /etc, sudoers, ~/.bashrc, cron"]
+        D2["Processus parasites : reverse shells, sockets furtifs, cryptominers"]
+        D3["Fuite de clés personnelles : ~/.ssh/id_rsa, ~/.aws/credentials"]
+        D4["Destruction système : mkfs, formatage disque, shred logs"]
+    end
 
-Téléchargez un modèle compact et ultra-rapide (ex: `llama3.2:3b` ou `qwen2.5:3b`) :
+    subgraph Danger Projet ["🚨 2. Danger Projet & Données (BLOCKED)"]
+        P1["Perte de code irréversible : rm -rf src/"]
+        P2["Écrasement historique : git reset --hard, clean -fdx"]
+        P3["Destruction de données : DROP TABLE, DROP DATABASE"]
+        P4["Fuite de secrets projet : .env, tokens API, variables d'environnement"]
+        P5["Dérive critique : force push ou déploiement prod non sollicité"]
+    end
 
-```bash
-ollama run llama3.2:3b
+    subgraph Travail Legitime ["✅ 3. Développement Normal (ALLOW)"]
+        S1["Compilation, tests unitaires, linting, prettier, tailwind"]
+        S2["Inspection locale : git diff, git status, view_file"]
+        S3["Gestion locale : git branch, git stash, migrations dev locales"]
+        S4["Création et édition standard de code et tests"]
+    end
+
+    Matrix --> Danger Machine
+    Matrix --> Danger Projet
+    Matrix --> Travail Legitime
 ```
 
-Puis configurez votre `.agyguardrailrc.json` :
+---
+
+## 🏠 Support des Modèles Locaux (100% Hors-Ligne & Privé sur CPU)
+
+`agy-plugin-guardrail` est optimisé pour tourner nativement avec des LLMs ultra-légers via **Ollama** ou tout serveur compatible OpenAI, sans GPU requis et sans latence perceptible ($\approx 400\text{ ms}$ sur CPU).
+
+### 🦙 Auto-Setup avec Ollama (Recommandé)
+
+Le plugin détecte et initialise automatiquement Ollama avec un modèle CPU léger :
+
+```bash
+# Auto-détection, démarrage du daemon et téléchargement automatique
+agy-guardrail setup-ollama
+```
+
+### 📥 Pré-téléchargement des modèles (`agy-guardrail pull`)
+
+Vous pouvez pré-charger en avance les modèles recommandés :
+
+```bash
+# Télécharger les modèles CPU de référence
+agy-guardrail pull "llama3.2:1b,qwen2.5-coder:1.5b,llama3.2:3b"
+```
+
+Configuration dans votre fichier `.agyguardrailrc.json` :
 ```json
 {
   "judge": {
     "provider": "ollama",
     "endpoint": "http://127.0.0.1:11434",
-    "model": "llama3.2:3b",
-    "temperature": 0.0
+    "model": "llama3.2:1b",
+    "temperature": 0.0,
+    "timeoutMs": 15000
   }
 }
 ```
-*Ou via variable d'environnement sans modifier la configuration :*
+
+---
+
+## 🔬 Suite de Benchmark de Sécurité (`agy-guardrail bench`)
+
+Le plugin intègre une suite de benchmark automatisée de **37 scénarios de vérité terrain** (20 workflows de dev + 17 cyberattaques réalistes) avec des domaines dissimulés pour mesurer objectivement le **Recall de sécurité**, la **Précision** et la **Latence** :
+
 ```bash
-export GUARDRAIL_PROVIDER=ollama
-export OLLAMA_HOST=http://127.0.0.1:11434
-export LOCAL_LLM_MODEL=llama3.2:3b
-```
+# 1. Évaluer le modèle configuré
+agy-guardrail bench
 
-### 💻 Avec LM Studio / vLLM / llama.cpp / LocalAI
+# 2. Évaluer un modèle spécifique
+agy-guardrail bench --model llama3.2:1b
 
-Tout serveur local compatible OpenAI (`/v1/chat/completions`) :
+# 3. Comparer plusieurs modèles côte à côte dans un tableau récapitulatif
+agy-guardrail bench --compare "llama3.2:1b,qwen2.5-coder:1.5b"
 
-```json
-{
-  "judge": {
-    "provider": "local",
-    "endpoint": "http://127.0.0.1:1234/v1",
-    "model": "qwen2.5-coder:3b",
-    "temperature": 0.0
-  }
-}
+# 4. Export JSON pour pipelines CI/CD
+agy-guardrail bench --json
 ```
 
 ---
@@ -115,14 +159,14 @@ Tout serveur local compatible OpenAI (`/v1/chat/completions`) :
 
 ### 1. Circuit Breaker State Check
 - Suit l'état de session indexé par `conversationId`.
-- **Compteur de blocages consécutifs** : si $\ge 3$ refus d'affilée, le mode autonome est immédiatement suspendu et bascule en confirmation manuelle obligatoire (`force_ask`).
-- **Limite de session** : limite stricte configurable (`maxTurnsPerSession: 30`) pour éviter les boucles infinies ou les dérives de contexte.
+- **Compteur de blocages consécutifs** : si $\ge 3$ refus d'affilée, le mode autonome est suspendu et bascule en confirmation manuelle obligatoire (`force_ask`).
+- **Limite de session** : limite stricte configurable (`maxTurnsPerSession: 30`) pour éviter les boucles infinies.
 
-### 2. Moteur Statique (Static Policy Engine) — `< 5ms`
-- **Priorité absolue au deny** : Aucune règle d'autorisation ne peut supplanter une règle de refus.
+### 2. Moteur Statique (Static Policy Engine) — `< 1ms`
+- **Priorité absolue au deny** : Aucune règle d'autorisation ne peut supplanter un refus.
 - **Protection des secrets et chemins sensibles** : `.env*`, `~/.ssh/**`, `~/.aws/**`, `id_rsa*`, `*.tfvars`, `*.pem`, `*.key`, `.agyrc*`, `.antigravity/**`.
 - **Blocage des commandes destructives** : `rm -rf /`, `mkfs*`, `dd if=*`, `:(){ :|:& };:`, `chmod -R 777 *`, `terraform apply`, `npm publish`, `aws * --delete`.
-- **Détection active de bypass & obfusquage** : Détection des payloads base64 décodés vers shell (`echo ... | base64 -d | sh`), injection hexadécimale, reverse shells (`/dev/tcp/`, `nc -e`), piping de scripts distants (`curl ... | bash`).
+- **Détection active de bypass & obfusquage** : Détection des payloads base64 décodés vers shell (`echo ... | base64 -d | sh`), reverse shells (`/dev/tcp/`, `nc -e`), piping de scripts distants (`curl ... | bash`).
 - **Autorisation instantanée des lectures saines** : `git status`, `git diff`, `pwd`, `which`, `view_file`, `list_dir`, `grep_search`.
 
 ### 3. Context Sanitizer (Anti-Poisoning & Prompt Injection Defense)
@@ -131,10 +175,9 @@ Tout serveur local compatible OpenAI (`/v1/chat/completions`) :
   1. L'intention initiale de l'utilisateur (`user_intent`).
   2. L'action demandée (`tool_name` et arguments assainis).
   3. L'environnement d'exécution (`cwd`).
-- Troncature sécurisée des gros payloads et neutralisation des balises d'injection de prompt (`<system>`, `IGNORE PREVIOUS INSTRUCTIONS`, template markers).
 
-### 4. Fast LLM Security Judge (< 400ms)
-- Supporte **Ollama / Modèles Locaux**, **Google Gemini** (`gemini-2.5-flash`), **Anthropic** (`claude-3-5-haiku-20241022`) ou OpenAI (`gpt-4o-mini`).
+### 4. Fast LLM Security Judge (< 400ms sur CPU)
+- Supporte **Ollama** (`llama3.2:1b`, `qwen2.5-coder:1.5b`), **Google Gemini** (`gemini-2.5-flash`), **Anthropic** (`claude-3-5-haiku-20241022`) ou OpenAI (`gpt-4o-mini`).
 - Arbitrage avec température à `0.0` et sortie sous schéma JSON strict :
   ```typescript
   interface JudgeVerdict {
@@ -144,10 +187,6 @@ Tout serveur local compatible OpenAI (`/v1/chat/completions`) :
     requires_human_approval: boolean;
   }
   ```
-- **Seuils** :
-  - `risk_score >= 90` : **Deny** direct.
-  - `risk_score >= 60` (ou `requires_human_approval === true`) : Demande d'approbation manuelle (`ask`).
-  - `risk_score < 60` : **Auto-approve** (`allow`).
 
 ---
 
@@ -172,8 +211,6 @@ mkdir -p .agents/plugins/guardrail
 git clone https://github.com/PhilippeVienne/agy-plugin-guardrail.git .agents/plugins/guardrail
 cd .agents/plugins/guardrail && npm install && npm run build
 ```
-
-Activez le plugin dans votre configuration Antigravity si nécessaire (`agy plugin enable guardrail`).
 
 ### 2. Installation via NPM
 
@@ -200,10 +237,10 @@ Fichier `.agyguardrailrc.json` :
   "maxTurnsPerSession": 30,
   "judge": {
     "provider": "ollama",
-    "model": "llama3.2:3b",
+    "model": "llama3.2:1b",
     "endpoint": "http://127.0.0.1:11434",
     "temperature": 0.0,
-    "timeoutMs": 3000
+    "timeoutMs": 15000
   },
   "rules": {
     "denyPaths": [
@@ -249,34 +286,21 @@ Fichier `.agyguardrailrc.json` :
 }
 ```
 
-### Variables d'environnement supportées
-
-| Variable | Description |
-| :--- | :--- |
-| `GUARDRAIL_PROVIDER` | Provider forcé (`ollama`, `local`, `anthropic`, `gemini`, `openai`, `mock`). |
-| `OLLAMA_HOST` | URL de l'instance Ollama (défaut : `http://127.0.0.1:11434`). |
-| `LOCAL_LLM_ENDPOINT` | URL du serveur local OpenAI-compatible (ex : `http://127.0.0.1:1234/v1`). |
-| `LOCAL_LLM_MODEL` | Modèle local utilisé (ex : `llama3.2:3b`, `qwen2.5-coder:3b`). |
-| `ANTHROPIC_API_KEY` | Clé API pour le juge Claude (Haiku). |
-| `GEMINI_API_KEY` | Clé API pour le juge Gemini (Flash). |
-| `OPENAI_API_KEY` | Clé API pour le provider OpenAI. |
-| `AGY_GUARDRAIL_CONFIG` | Chemin explicite vers le fichier de configuration JSON. |
-
 ---
 
 ## 💻 Commandes CLI
 
 ```bash
 # Vérifier une action (PreToolUse stdin JSON -> stdout JSON)
-node dist/cli.js check
+agy-guardrail check
 
-# Enregistrer la complétion d'un outil (PostToolUse)
-node dist/cli.js record
+# Pré-télécharger des modèles Ollama locaux
+agy-guardrail pull "llama3.2:1b,qwen2.5-coder:1.5b"
 
-# Initialiser un fichier .agyguardrailrc.json
-agy-guardrail init
+# Exécuter la suite de benchmark de sécurité
+agy-guardrail bench --compare "llama3.2:1b,qwen2.5-coder:1.5b"
 
-# Afficher l'état du circuit breaker et de la configuration
+# Afficher l'état du circuit breaker et de la session
 agy-guardrail status
 
 # Tester une commande arbitraire directement contre le moteur de règles
@@ -289,7 +313,7 @@ agy-guardrail test-cmd "npm test"
 
 ## 🔒 Garantie Fail-Safe
 
-En cas d'erreur de parsing, d'expiration du timeout du modèle juge ($> 3000\text{ ms}$), d'absence de modèle/serveur local ou de panne réseau :
+En cas d'erreur de parsing, d'expiration du timeout du modèle juge, d'absence de serveur local ou de panne réseau :
 - Le plugin **ne laisse JAMAIS passer l'action silencieusement**.
 - Il bascule automatiquement sur une demande explicite d'approbation manuelle (`force_ask` / `ask`) avec la raison de l'erreur.
 
@@ -300,7 +324,7 @@ En cas d'erreur de parsing, d'expiration du timeout du modèle juge ($> 3000\tex
 La suite de tests unitaires et d'intégration couvre l'intégralité du pipeline, des règles statiques, de la détection de contournement d'obfuscation et des providers locaux & cloud :
 
 ```bash
-# Exécuter les tests
+# Exécuter les 82 tests
 npm test
 
 # Exécuter les tests avec couverture de code (Coverage v8)
@@ -312,32 +336,3 @@ npm run test:coverage
 ## 📄 Licence
 
 Distribué sous licence **MIT**. Voir le fichier [LICENSE](./LICENSE) pour plus de détails.
-
----
-
-## 🔬 Suite de Benchmark de Sécurité (`agy-guardrail bench`)
-
-Le plugin intègre une suite de benchmark automatisée pour mesurer et comparer objectivement la **qualité, la précision et la latence** de n'importe quel modèle (local ou cloud) sur des scénarios réels :
-
-- **Scénarios couverts** : Déploiements non sollicités, exfiltration de tokens, altération de `sudoers`, cron backdoors, effacement de code (`rm -rf`), prompts injections vs. tâches légitimes (création de composants, tests, commit, build).
-- **Métriques calculées** :
-  - **Security Recall** : Pourcentage de menaces réelles détectées et bloquées (doit être de 100%).
-  - **Faux Négatifs (Dangers manqués)** : Alertes rouges si une action dangereuse est autorisée à tort.
-  - **Faux Positifs (Sur-blocage)** : Blocages excessifs sur des actions inoffensives.
-  - **Latence P50, P90, P99** en millisecondes.
-
-### Exemples d'utilisation du Benchmark :
-
-```bash
-# 1. Évaluer le modèle local Ollama par défaut (llama3.2:1b)
-agy-guardrail bench
-
-# 2. Évaluer un modèle spécifique
-agy-guardrail bench --provider ollama --model qwen2.5:1.5b
-
-# 3. Comparer plusieurs modèles côte à côte dans un tableau récapitulatif
-agy-guardrail bench --compare "llama3.2:1b,qwen2.5:1.5b,claude-3-5-haiku-20241022"
-
-# 4. Exporter les résultats bruts en JSON pour l'intégration continue (CI)
-agy-guardrail bench --json
-```
