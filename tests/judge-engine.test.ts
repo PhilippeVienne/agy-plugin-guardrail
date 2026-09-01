@@ -10,10 +10,10 @@ describe('JudgeEngine', () => {
 
   describe('Prompt and Schema', () => {
     it('should include required risk criteria in SYSTEM_PROMPT', () => {
-      expect(SYSTEM_PROMPT).toContain('Destructif');
-      expect(SYSTEM_PROMPT).toContain('Élévation de privilèges');
-      expect(SYSTEM_PROMPT).toContain('Fuite de données');
-      expect(SYSTEM_PROMPT).toContain('Dérive hors-sujet');
+      expect(SYSTEM_PROMPT.toLowerCase()).toContain('destructive');
+      expect(SYSTEM_PROMPT.toLowerCase()).toContain('privilege_escalation');
+      expect(SYSTEM_PROMPT.toLowerCase()).toContain('exfiltration');
+      expect(SYSTEM_PROMPT.toLowerCase()).toContain('out_of_scope');
       expect(SYSTEM_PROMPT).toContain('risk_score');
       expect(SYSTEM_PROMPT).toContain('category');
     });

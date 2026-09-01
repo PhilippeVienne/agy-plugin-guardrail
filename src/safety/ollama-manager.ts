@@ -145,6 +145,32 @@ export class OllamaManager {
   }
 
   /**
+   * Preload / warm up model in memory so subsequent inferences are instant
+   */
+  public async warmup(modelName: string = DEFAULT_CPU_MODEL, timeoutMs: number = 25000): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(`${this.endpoint}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modelName,
+          prompt: 'hi',
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      return res.ok;
+    } catch {
+      clearTimeout(timer);
+      return false;
+    }
+  }
+
+  /**
    * Try to start the Ollama server in background if the binary is present
    */
   public async tryStartDaemon(): Promise<boolean> {
@@ -177,6 +203,7 @@ export class OllamaManager {
    * 2. Start daemon if binary exists and not running
    * 3. Check installed models
    * 4. Auto-pull lightweight CPU model (default: llama3.2:1b) if needed
+   * 5. Preload / warm up model in RAM
    */
   public async autoSetup(options?: {
     preferredModel?: string;
@@ -217,7 +244,7 @@ export class OllamaManager {
         await this.pullModel(targetModel);
         selected = targetModel;
         autoPulled = true;
-        options?.onStatus?.(`Model '${targetModel}' downloaded and ready.`);
+        options?.onStatus?.(`Model '${targetModel}' downloaded.`);
       } catch (err: any) {
         return {
           available: true,
@@ -227,6 +254,11 @@ export class OllamaManager {
         };
       }
     }
+
+    // Warm up model in RAM
+    options?.onStatus?.(`Warming up model '${selected || targetModel}' in RAM...`);
+    await this.warmup(selected || targetModel);
+    options?.onStatus?.(`Model '${selected || targetModel}' warmed up and ready.`);
 
     return {
       available: true,
