@@ -38,16 +38,25 @@
       "properties": {
         "provider": {
           "type": "string",
-          "enum": ["anthropic", "gemini", "openai", "mock"],
+          "enum": ["anthropic", "gemini", "openai", "ollama", "local", "mock"],
           "default": "anthropic"
         },
         "model": {
           "type": "string",
-          "description": "LLM model name (e.g. claude-3-5-haiku-20241022 or gemini-2.5-flash)"
+          "description": "LLM model name (e.g. claude-3-5-haiku-20241022, gemini-2.5-flash, llama3.2:3b, qwen2.5:3b)"
         },
         "apiKey": {
           "type": "string",
-          "description": "API key for the judge model (defaults to ANTHROPIC_API_KEY / GEMINI_API_KEY env vars)"
+          "description": "API key for cloud models (defaults to env vars)"
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Custom API endpoint (e.g. http://127.0.0.1:11434 for Ollama or http://127.0.0.1:1234/v1 for LM Studio)"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Optional HTTP headers for custom local/cloud endpoints"
         },
         "temperature": {
           "type": "number",

@@ -24,12 +24,22 @@ export const JudgeVerdictSchema = z.object({
 
 export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
 
-export type JudgeProvider = 'anthropic' | 'gemini' | 'openai' | 'mock';
+export type JudgeProvider =
+  | 'anthropic'
+  | 'gemini'
+  | 'openai'
+  | 'ollama'
+  | 'local'
+  | 'mock';
 
 export const JudgeConfigSchema = z.object({
-  provider: z.enum(['anthropic', 'gemini', 'openai', 'mock']).default('anthropic'),
+  provider: z
+    .enum(['anthropic', 'gemini', 'openai', 'ollama', 'local', 'mock'])
+    .default('anthropic'),
   model: z.string().optional(),
   apiKey: z.string().optional(),
+  endpoint: z.string().optional(),
+  headers: z.record(z.string()).optional(),
   temperature: z.number().min(0).max(1).default(0.0),
   timeoutMs: z.number().positive().default(3000),
 });

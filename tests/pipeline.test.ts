@@ -81,7 +81,8 @@ describe('Guardrail 4-Stage Pipeline Integration', () => {
 
     const output = await engine.evaluate(input);
     expect(output.decision).toBe('allow');
-    expect(output.reason).toContain('[LLM Judge: safe');
+    expect(output.reason).toContain('LLM Judge');
+    expect(output.reason).toContain('safe');
   });
 
   it('Stage 1: Circuit Breaker trips after 3 consecutive blocked actions and forces ask', async () => {

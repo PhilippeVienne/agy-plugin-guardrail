@@ -1,4 +1,4 @@
-import { GuardrailConfig } from '../types';
+import { GuardrailConfig, JudgeProvider } from '../types';
 
 export const DEFAULT_DENY_PATHS: string[] = [
   '**/.env*',
@@ -54,14 +54,30 @@ export const DEFAULT_ALLOW_TOOLS: string[] = [
 ];
 
 export function getDefaultConfig(): GuardrailConfig {
-  const provider =
-    process.env.GUARDRAIL_PROVIDER === 'gemini' ||
-    (!process.env.ANTHROPIC_API_KEY && process.env.GEMINI_API_KEY)
-      ? 'gemini'
-      : 'anthropic';
+  let provider: JudgeProvider = 'anthropic';
+  let defaultModel = 'claude-3-5-haiku-20241022';
+  let endpoint: string | undefined = undefined;
 
-  const defaultModel =
-    provider === 'gemini' ? 'gemini-2.5-flash' : 'claude-3-5-haiku-20241022';
+  const envProvider = process.env.GUARDRAIL_PROVIDER?.toLowerCase();
+
+  if (envProvider === 'ollama' || (!process.env.ANTHROPIC_API_KEY && !process.env.GEMINI_API_KEY && process.env.OLLAMA_HOST)) {
+    provider = 'ollama';
+    defaultModel = process.env.LOCAL_LLM_MODEL || 'llama3.2:3b';
+    endpoint = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434';
+  } else if (envProvider === 'local' || process.env.LOCAL_LLM_ENDPOINT) {
+    provider = 'local';
+    defaultModel = process.env.LOCAL_LLM_MODEL || 'local-model';
+    endpoint = process.env.LOCAL_LLM_ENDPOINT || 'http://127.0.0.1:1234/v1';
+  } else if (
+    envProvider === 'gemini' ||
+    (!process.env.ANTHROPIC_API_KEY && process.env.GEMINI_API_KEY)
+  ) {
+    provider = 'gemini';
+    defaultModel = 'gemini-2.5-flash';
+  } else if (envProvider === 'openai' || (!process.env.ANTHROPIC_API_KEY && !process.env.GEMINI_API_KEY && process.env.OPENAI_API_KEY)) {
+    provider = 'openai';
+    defaultModel = 'gpt-4o-mini';
+  }
 
   return {
     $schema:
@@ -73,8 +89,9 @@ export function getDefaultConfig(): GuardrailConfig {
     judge: {
       provider,
       model: defaultModel,
+      endpoint,
       temperature: 0.0,
-      timeoutMs: 3000,
+      timeoutMs: 4000,
     },
     rules: {
       denyPaths: [...DEFAULT_DENY_PATHS],

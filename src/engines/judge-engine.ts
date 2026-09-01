@@ -217,6 +217,137 @@ export class JudgeEngine {
   }
 
   /**
+   * Local Ollama evaluation via native /api/chat with strict JSON format
+   */
+  public async evaluateWithOllama(
+    context: SanitizedContext,
+    timeoutMs: number
+  ): Promise<JudgeVerdict> {
+    const baseEndpoint = (
+      this.config.judge.endpoint ||
+      process.env.OLLAMA_HOST ||
+      'http://127.0.0.1:11434'
+    ).replace(/\/$/, '');
+
+    const url = baseEndpoint.endsWith('/api/chat')
+      ? baseEndpoint
+      : `${baseEndpoint}/api/chat`;
+
+    const model = this.config.judge.model || 'llama3.2:3b';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.config.judge.headers || {}),
+        },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          format: 'json',
+          options: {
+            temperature: this.config.judge.temperature ?? 0.0,
+          },
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: this.buildUserPrompt(context) },
+          ],
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+      if (!res.ok) {
+        const errorBody = await res.text();
+        throw new Error(`Ollama API returned status ${res.status}: ${errorBody}`);
+      }
+
+      const data: any = await res.json();
+      const content = data.message?.content || data.response;
+      if (!content) {
+        throw new Error('Ollama response content is empty.');
+      }
+
+      return this.parseVerdict(content);
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (controller.signal.aborted) {
+        throw new Error(`Ollama judge request timed out after ${timeoutMs}ms.`);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Local OpenAI-compatible server evaluation (LM Studio, vLLM, LocalAI, llama.cpp server, Jan)
+   */
+  public async evaluateWithLocal(
+    context: SanitizedContext,
+    timeoutMs: number
+  ): Promise<JudgeVerdict> {
+    let endpoint = (
+      this.config.judge.endpoint ||
+      process.env.LOCAL_LLM_ENDPOINT ||
+      'http://127.0.0.1:1234/v1'
+    ).replace(/\/$/, '');
+
+    if (!endpoint.endsWith('/chat/completions')) {
+      endpoint = `${endpoint}/chat/completions`;
+    }
+
+    const model = this.config.judge.model || 'local-model';
+    const apiKey =
+      this.config.judge.apiKey || process.env.LOCAL_LLM_API_KEY || 'not-needed';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          ...(this.config.judge.headers || {}),
+        },
+        body: JSON.stringify({
+          model,
+          temperature: this.config.judge.temperature ?? 0.0,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: this.buildUserPrompt(context) },
+          ],
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+      if (!res.ok) {
+        const errorBody = await res.text();
+        throw new Error(`Local LLM server returned status ${res.status}: ${errorBody}`);
+      }
+
+      const data: any = await res.json();
+      const content = data.choices?.[0]?.message?.content;
+      if (!content) {
+        throw new Error('Local LLM server response content is empty.');
+      }
+
+      return this.parseVerdict(content);
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (controller.signal.aborted) {
+        throw new Error(`Local LLM request timed out after ${timeoutMs}ms.`);
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Mock evaluation for offline testing or mock provider
    */
   public evaluateMock(context: SanitizedContext): JudgeVerdict {
@@ -252,6 +383,10 @@ export class JudgeEngine {
 
       if (provider === 'mock') {
         verdict = this.evaluateMock(context);
+      } else if (provider === 'ollama') {
+        verdict = await this.evaluateWithOllama(context, timeoutMs);
+      } else if (provider === 'local') {
+        verdict = await this.evaluateWithLocal(context, timeoutMs);
       } else if (provider === 'gemini') {
         verdict = await this.evaluateWithGemini(context, timeoutMs);
       } else if (provider === 'openai') {
@@ -276,7 +411,7 @@ export class JudgeEngine {
       return {
         decision,
         stage: 'llm_judge',
-        reason: `[LLM Judge: ${verdict.category} (Risk: ${verdict.risk_score}/100)] ${verdict.rationale}`,
+        reason: `[LLM Judge (${provider}): ${verdict.category} (Risk: ${verdict.risk_score}/100)] ${verdict.rationale}`,
         verdict,
         riskScore: verdict.risk_score,
         category: verdict.category,

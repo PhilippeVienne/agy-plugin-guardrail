@@ -108,6 +108,8 @@ export function mergeConfigs(
       provider: custom.judge?.provider || defaults.judge.provider,
       model: custom.judge?.model || defaults.judge.model,
       apiKey: custom.judge?.apiKey || defaults.judge.apiKey,
+      endpoint: custom.judge?.endpoint || defaults.judge.endpoint,
+      headers: custom.judge?.headers || defaults.judge.headers,
       temperature:
         custom.judge?.temperature !== undefined
           ? custom.judge.temperature

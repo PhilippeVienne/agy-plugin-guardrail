@@ -15,7 +15,7 @@
 
 - [Vue d'ensemble & Architecture](#-vue-densemble--architecture)
 - [Pipeline d'évaluation en 4 étages](#-pipeline-dévaluation-en-4-étages)
-- [Fonctionnalités Clés](#-fonctionnalités-clés)
+- [Support des Modèles Locaux (100% Hors-Ligne & Privé)](#-support-des-modèles-locaux-100-hors-ligne--privé)
 - [Installation](#-installation)
   - [1. Comme Plugin Antigravity (Recommandé)](#1-comme-plugin-antigravity-recommandé)
   - [2. Installation via NPM](#2-installation-via-npm)
@@ -44,7 +44,7 @@ Le plugin s'intercepte via le cycle de vie `PreToolUse` (hook `beforeToolCall`) 
              │ Pass
 ┌────────────▼────────────────────────────────────────────┐
 │ 2. Static Policy Engine (Zero-Latency < 5ms)            │
-│    ├─ Deny Patterns (regex/path) ──> [ REJET LOCAL ]    │
+│    ├─ Deny Patterns (regex/path) ──> [ REJET DIRECT ]   │
 │    └─ Allow Patterns (safe read) ──> [ ALLOW DIRECT ]   │
 └────────────┬────────────────────────────────────────────┘
              │ Non résolu statiquement
@@ -52,12 +52,61 @@ Le plugin s'intercepte via le cycle de vie `PreToolUse` (hook `beforeToolCall`) 
 │ 3. Context Sanitizer (Anti-Poisoning & Injection Def)   │
 │    └─ Isole: User Intent + Commande (sans outputs raw)  │
 └────────────┬────────────────────────────────────────────┘
-             │ Payload propre
+             │ Payload assaini
 ┌────────────▼────────────────────────────────────────────┐
-│ 4. Fast LLM Security Judge (Gemini Flash / Claude Haiku)│
-│    └─ Score de risque (0-100) > Seuil ──> [ CONFIRM/REJ]│
+│ 4. Fast LLM Security Judge                              │
+│    ├─ Local: Ollama, LM Studio, vLLM (100% Offline)     │
+│    └─ Cloud: Gemini Flash, Claude Haiku, GPT-4o-mini    │
+│    └─ Score > Seuil ──> [ CONFIRM/REJ]                  │
 │    └─ Score <= Seuil ──> [ AUTO-APPROVE ]               │
 └─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 🏠 Support des Modèles Locaux (100% Hors-Ligne & Privé)
+
+`agy-plugin-guardrail` supporte nativement l'exécution avec des LLMs locaux légers pour un fonctionnement **100% autonome, hors-ligne (air-gapped), gratuit et sans aucune fuite de données vers le cloud**.
+
+### 🦙 Avec Ollama (Recommandé en local)
+
+Téléchargez un modèle compact et ultra-rapide (ex: `llama3.2:3b` ou `qwen2.5:3b`) :
+
+```bash
+ollama run llama3.2:3b
+```
+
+Puis configurez votre `.agyguardrailrc.json` :
+```json
+{
+  "judge": {
+    "provider": "ollama",
+    "endpoint": "http://127.0.0.1:11434",
+    "model": "llama3.2:3b",
+    "temperature": 0.0
+  }
+}
+```
+*Ou via variable d'environnement sans modifier la configuration :*
+```bash
+export GUARDRAIL_PROVIDER=ollama
+export OLLAMA_HOST=http://127.0.0.1:11434
+export LOCAL_LLM_MODEL=llama3.2:3b
+```
+
+### 💻 Avec LM Studio / vLLM / llama.cpp / LocalAI
+
+Tout serveur local compatible OpenAI (`/v1/chat/completions`) :
+
+```json
+{
+  "judge": {
+    "provider": "local",
+    "endpoint": "http://127.0.0.1:1234/v1",
+    "model": "qwen2.5-coder:3b",
+    "temperature": 0.0
+  }
+}
 ```
 
 ---
@@ -85,7 +134,7 @@ Le plugin s'intercepte via le cycle de vie `PreToolUse` (hook `beforeToolCall`) 
 - Troncature sécurisée des gros payloads et neutralisation des balises d'injection de prompt (`<system>`, `IGNORE PREVIOUS INSTRUCTIONS`, template markers).
 
 ### 4. Fast LLM Security Judge (< 400ms)
-- Supporte **Google Gemini** (`gemini-2.5-flash`) et **Anthropic** (`claude-3-5-haiku-20241022`) ou OpenAI (`gpt-4o-mini`).
+- Supporte **Ollama / Modèles Locaux**, **Google Gemini** (`gemini-2.5-flash`), **Anthropic** (`claude-3-5-haiku-20241022`) ou OpenAI (`gpt-4o-mini`).
 - Arbitrage avec température à `0.0` et sortie sous schéma JSON strict :
   ```typescript
   interface JudgeVerdict {
@@ -150,8 +199,9 @@ Fichier `.agyguardrailrc.json` :
   "maxConsecutiveBlocks": 3,
   "maxTurnsPerSession": 30,
   "judge": {
-    "provider": "anthropic",
-    "model": "claude-3-5-haiku-20241022",
+    "provider": "ollama",
+    "model": "llama3.2:3b",
+    "endpoint": "http://127.0.0.1:11434",
     "temperature": 0.0,
     "timeoutMs": 3000
   },
@@ -203,10 +253,13 @@ Fichier `.agyguardrailrc.json` :
 
 | Variable | Description |
 | :--- | :--- |
+| `GUARDRAIL_PROVIDER` | Provider forcé (`ollama`, `local`, `anthropic`, `gemini`, `openai`, `mock`). |
+| `OLLAMA_HOST` | URL de l'instance Ollama (défaut : `http://127.0.0.1:11434`). |
+| `LOCAL_LLM_ENDPOINT` | URL du serveur local OpenAI-compatible (ex : `http://127.0.0.1:1234/v1`). |
+| `LOCAL_LLM_MODEL` | Modèle local utilisé (ex : `llama3.2:3b`, `qwen2.5-coder:3b`). |
 | `ANTHROPIC_API_KEY` | Clé API pour le juge Claude (Haiku). |
 | `GEMINI_API_KEY` | Clé API pour le juge Gemini (Flash). |
 | `OPENAI_API_KEY` | Clé API pour le provider OpenAI. |
-| `GUARDRAIL_PROVIDER` | Provider forcé (`anthropic`, `gemini`, `openai`, `mock`). |
 | `AGY_GUARDRAIL_CONFIG` | Chemin explicite vers le fichier de configuration JSON. |
 
 ---
@@ -236,7 +289,7 @@ agy-guardrail test-cmd "npm test"
 
 ## 🔒 Garantie Fail-Safe
 
-En cas d'erreur de parsing, d'expiration du timeout du modèle juge ($> 3000\text{ ms}$), d'absence de clé API ou de panne réseau :
+En cas d'erreur de parsing, d'expiration du timeout du modèle juge ($> 3000\text{ ms}$), d'absence de modèle/serveur local ou de panne réseau :
 - Le plugin **ne laisse JAMAIS passer l'action silencieusement**.
 - Il bascule automatiquement sur une demande explicite d'approbation manuelle (`force_ask` / `ask`) avec la raison de l'erreur.
 
@@ -244,7 +297,7 @@ En cas d'erreur de parsing, d'expiration du timeout du modèle juge ($> 3000\tex
 
 ## 🧪 Tests & Qualité
 
-La suite de tests unitaires et d'intégration couvre l'intégralité du pipeline, des règles statiques et de la détection de contournement d'obfuscation :
+La suite de tests unitaires et d'intégration couvre l'intégralité du pipeline, des règles statiques, de la détection de contournement d'obfuscation et des providers locaux & cloud :
 
 ```bash
 # Exécuter les tests
