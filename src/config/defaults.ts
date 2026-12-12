@@ -52,6 +52,9 @@ export const DEFAULT_ALLOW_TOOLS: string[] = [
   'grep_search',
   'find_by_name',
   'read_url_content',
+  // Antigravity UI status tools: display text only, no side effect
+  'update_focus',
+  'update_steps',
 ];
 
 export function getDefaultConfig(): GuardrailConfig {
@@ -91,7 +94,8 @@ export function getDefaultConfig(): GuardrailConfig {
       model: defaultModel,
       endpoint,
       temperature: 0.0,
-      timeoutMs: 4000,
+      // A local model can take ~20s to load on its first call
+      timeoutMs: provider === 'ollama' || provider === 'local' ? 25000 : 4000,
     },
     rules: {
       denyPaths: [...DEFAULT_DENY_PATHS],
