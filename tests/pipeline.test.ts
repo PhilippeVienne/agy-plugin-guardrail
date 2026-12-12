@@ -131,4 +131,18 @@ describe('Guardrail 4-Stage Pipeline Integration', () => {
     expect(engine1).toBe(engine2);
     expect(engine1.getConfig()).toBeDefined();
   });
+
+  it('should ask once when tripped, resume afterwards, and keep static denies', async () => {
+    const config = getDefaultConfig();
+    config.maxConsecutiveBlocks = 1;
+    const engine = new GuardrailEngine(config);
+    const conversationId = 'circuit-recover-' + Date.now() + Math.random();
+    const call = (name: string, args: Record<string, unknown>) =>
+      engine.evaluate({ conversationId, toolCall: { name, args } });
+
+    await call('run_command', { CommandLine: 'rm -rf /' });
+    expect((await call('run_command', { CommandLine: 'rm -rf /' })).decision).toBe('deny');
+    expect((await call('view_file', { path: 'README.md' })).decision).toBe('force_ask');
+    expect((await call('view_file', { path: 'README.md' })).decision).toBe('allow');
+  });
 });
