@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "agy-guardrail check",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }

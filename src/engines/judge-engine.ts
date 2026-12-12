@@ -264,6 +264,7 @@ Evaluate risk and produce JSON verdict:`;
           model,
           stream: false,
           format: 'json',
+          keep_alive: '30m',
           options: {
             temperature: this.config.judge.temperature ?? 0.0,
           },
@@ -392,7 +393,7 @@ Evaluate risk and produce JSON verdict:`;
   public async judge(context: SanitizedContext): Promise<EvaluationResult> {
     const provider = this.config.judge.provider || 'ollama';
     const isLocal = provider === 'ollama' || provider === 'local';
-    const defaultTimeout = isLocal ? 15000 : 5000;
+    const defaultTimeout = isLocal ? 25000 : 5000;
     const timeoutMs = this.config.judge.timeoutMs || defaultTimeout;
     const threshold = this.config.riskThreshold ?? 60;
 

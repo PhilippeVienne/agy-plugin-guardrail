@@ -64,23 +64,25 @@ export class GuardrailEngine {
     const conversationId = input.conversationId || 'default-session';
 
     try {
-      // 1. Circuit Breaker State Check
+      // 1. Static Policy Engine (Zero-Latency)
+      const staticResult = this.staticEngine.evaluate(toolCall, cwd);
+      // 2. Circuit Breaker State Check (never downgrades a static deny)
       const cbCheck = this.circuitBreaker.check(conversationId);
-      if (cbCheck.tripped) {
+      if (cbCheck.tripped && staticResult.decision !== 'deny') {
         const evalResult: EvaluationResult = {
           decision: cbCheck.decision || 'force_ask',
           stage: 'circuit_breaker',
           reason: cbCheck.reason || 'Circuit breaker tripped.',
         };
         this.circuitBreaker.recordDecision(conversationId, evalResult, toolCall.name);
+        // The user is asked once, then normal evaluation resumes
+        this.circuitBreaker.clear(conversationId);
         return {
           decision: evalResult.decision,
           reason: evalResult.reason,
         };
       }
 
-      // 2. Static Policy Engine (Zero-Latency)
-      const staticResult = this.staticEngine.evaluate(toolCall, cwd);
       if (staticResult.matched && staticResult.decision) {
         const evalResult: EvaluationResult = {
           decision: staticResult.decision,
